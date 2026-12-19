@@ -20,7 +20,9 @@ import {
   getSessionDates,
   getAllConjugationStates,
   saveConjugationState,
+  recordMistake,
 } from '../lib/db';
+import { requestSync } from '../lib/sync/engine';
 import { applyGrade, createWordState, isMastered, type WordState } from '../lib/srs';
 import { createSentenceState, selectSentences, type SentenceState } from '../lib/sentences';
 import { gradeSentence, gradeWord, type GradeResult } from '../lib/grade';
@@ -70,8 +72,6 @@ export function Session({ mode, onExit }: SessionProps) {
   const [extraDrill, setExtraDrill] = useState<{ lemma: string; en: string; rows: DrillRow[] } | null>(null);
   const drilledRef = useRef<Set<string>>(new Set());
   const speechOnRef = useRef(true);
-  const [micOn, setMicOn] = useState(true);
-  const autoCheckRef = useRef(true);
   function autoSpeak(text: string | undefined) {
     if (text && speechOnRef.current) void speak(text);
   }
@@ -125,8 +125,6 @@ export function Session({ mode, onExit }: SessionProps) {
       drillModeRef.current = appSettings.conjugationDrill;
       vosotrosRef.current = appSettings.includeVosotros;
       speechOnRef.current = appSettings.speechOn;
-      autoCheckRef.current = appSettings.autoCheckSpoken;
-      setMicOn(appSettings.showMic);
       wordStatesRef.current = stateMap;
       sentenceStatesRef.current = sentStateMap;
       settingsRef.current = settings;
@@ -183,6 +181,9 @@ export function Session({ mode, onExit }: SessionProps) {
     const st = wordStatesRef.current.get(currentCard.wordId) ?? createWordState(currentCard.wordId, now);
     const accepted = [...currentWord.accept, ...st.userAccepted];
     const raw = gradeWord(text, currentWord.es, accepted);
+    if (raw.outcome !== 'correct' && raw.outcome !== 'accent') {
+      trackWrite(recordMistake({ kind: 'word', itemKey: String(currentWord.id), prompt: currentWord.en, given: text, expected: currentWord.es, outcome: raw.outcome }));
+    }
     const step = evaluateAttempt(raw, misses, maxTriesRef.current, { canonical: currentWord.es });
     if (step.kind === 'retry') {
       setMisses(step.misses);
@@ -193,17 +194,12 @@ export function Session({ mode, onExit }: SessionProps) {
     gradeAndStage({ ...step.result, grade: step.grade }, st, currentCard.wordId, now);
   }
 
-  function handleSpokenWord(text: string) {
-    setInput(text);
-    if (autoCheckRef.current && text.trim()) handleQuizCheck(text);
-    else setSelectSignal((n) => n + 1);
-  }
-
   function handleDontKnow() {
     if (!wordSession || !currentCard || !currentWord || feedback) return;
     const now = Date.now();
     const st = wordStatesRef.current.get(currentCard.wordId) ?? createWordState(currentCard.wordId, now);
     const result = dontKnowResult(currentWord.es);
+    trackWrite(recordMistake({ kind: 'word', itemKey: String(currentWord.id), prompt: currentWord.en, given: '', expected: currentWord.es, outcome: 'dont-know' }));
     gradeAndStage(result, st, currentCard.wordId, now);
   }
 
@@ -251,6 +247,19 @@ export function Session({ mode, onExit }: SessionProps) {
     if (next && isSessionDone(next)) {
       finishWordPhase();
     }
+  }
+
+  function handleDrillMistake(lemma: string, tense: string, en: string, row: DrillRow, given: string) {
+    trackWrite(
+      recordMistake({
+        kind: 'conjugation',
+        itemKey: `${lemma}|${tense}|${row.person}`,
+        prompt: `${lemma} (${en}) ${tense}, ${row.label}`,
+        given,
+        expected: row.answer,
+        outcome: 'wrong',
+      }),
+    );
   }
 
   function handleExtraDrillFinished(firstTry: number, total: number) {
@@ -365,12 +374,6 @@ export function Session({ mode, onExit }: SessionProps) {
     }
   }
 
-  function handleSpokenSentence(text: string) {
-    setSentenceInput(text);
-    if (autoCheckRef.current && text.trim()) handleSentenceSubmit(text);
-    else setSelectSignal((n) => n + 1);
-  }
-
   function handleSentenceSubmit(text: string = sentenceInput) {
     if (!currentSentence) return;
     if (sentenceFeedback) {
@@ -381,6 +384,9 @@ export function Session({ mode, onExit }: SessionProps) {
     const st = sentenceStatesRef.current.get(currentSentence.id) ?? createSentenceState(currentSentence.id);
     const accepted = [...currentSentence.alt, ...st.userAccepted];
     const raw = gradeSentence(text, currentSentence.es, accepted);
+    if (raw.outcome !== 'correct' && raw.outcome !== 'accent') {
+      trackWrite(recordMistake({ kind: 'sentence', itemKey: currentSentence.id, prompt: currentSentence.en, given: text, expected: currentSentence.es, outcome: raw.outcome }));
+    }
     const step = evaluateAttempt(raw, misses, maxTriesRef.current, {
       isSentence: true,
       canonical: currentSentence.es,
@@ -452,6 +458,7 @@ export function Session({ mode, onExit }: SessionProps) {
       ...dontKnowResult(currentSentence.es),
       diff: gradeSentence(sentenceInput, currentSentence.es, currentSentence.alt).diff,
     };
+    trackWrite(recordMistake({ kind: 'sentence', itemKey: currentSentence.id, prompt: currentSentence.en, given: sentenceInput, expected: currentSentence.es, outcome: 'dont-know' }));
     applySentenceSideEffects(currentSentence, result, now);
     const updatedState: SentenceState = { ...st, seen: st.seen + 1, lastSeen: now };
     sentenceStatesRef.current.set(currentSentence.id, updatedState);
@@ -490,6 +497,8 @@ export function Session({ mode, onExit }: SessionProps) {
         total: statsRef.current.totalFirstAttempts,
       }),
     );
+    // Push progress to the sync repo once every write of this session has landed.
+    void Promise.allSettled(pendingWritesRef.current).then(() => requestSync());
   }
 
   /** Await every DB write issued so far before navigating away, so Home's
@@ -611,6 +620,7 @@ export function Session({ mode, onExit }: SessionProps) {
           tense="present"
           rows={extraDrill.rows}
           maxTries={maxTriesRef.current}
+          onMistake={(row, given) => handleDrillMistake(extraDrill.lemma, 'present', extraDrill.en, row, given)}
           onFinished={handleExtraDrillFinished}
           onContinue={handleExtraDrillContinue}
         />
@@ -629,7 +639,6 @@ export function Session({ mode, onExit }: SessionProps) {
           onSpeak={autoSpeak}
           onGotIt={handleGotIt}
           onSubmit={handleQuizSubmit}
-          onSpoken={micOn ? handleSpokenWord : undefined}
           onDontKnow={handleDontKnow}
           onOverride={handleOverride}
           vosotros={vosotrosRef.current}
@@ -645,6 +654,7 @@ export function Session({ mode, onExit }: SessionProps) {
           rows={activeDrill.rows}
           targetPerson={activeDrill.found.person}
           maxTries={maxTriesRef.current}
+          onMistake={(row, given) => handleDrillMistake(activeDrill.found.lemma, activeDrill.found.tense, activeDrill.en, row, given)}
           onFinished={handleDrillFinished}
           onContinue={() => setDrillDoneIdx(sentenceIndex)}
         />
@@ -665,7 +675,6 @@ export function Session({ mode, onExit }: SessionProps) {
           isIntroduced={(id) => (id !== null ? (wordStatesRef.current.get(id)?.introduced ?? false) : true)}
           onTapChip={tapChip}
           onSubmit={() => handleSentenceSubmit()}
-          onSpoken={micOn ? handleSpokenSentence : undefined}
           onSpeak={autoSpeak}
           onOverride={handleSentenceOverride}
         />
@@ -702,7 +711,6 @@ interface WordCardViewProps {
   retry: RetryInfo | null;
   selectSignal: number;
   onSpeak: (text: string | undefined) => void;
-  onSpoken?: (text: string) => void;
   onGotIt: () => void;
   onSubmit: () => void;
   onDontKnow: () => void;
@@ -710,7 +718,7 @@ interface WordCardViewProps {
   vosotros: boolean;
 }
 
-function WordCardView({ card, word, input, setInput, feedback, retry, selectSignal, onSpeak, onSpoken, onGotIt, onSubmit, onDontKnow, onOverride, vosotros }: WordCardViewProps) {
+function WordCardView({ card, word, input, setInput, feedback, retry, selectSignal, onSpeak, onGotIt, onSubmit, onDontKnow, onOverride, vosotros }: WordCardViewProps) {
   const spokenRef = useRef(false); // survives StrictMode's simulated remount
   useEffect(() => {
     if (spokenRef.current) return;
@@ -748,7 +756,7 @@ function WordCardView({ card, word, input, setInput, feedback, retry, selectSign
       <div style={{ fontSize: '1.6rem', fontWeight: 700 }}>{word.en}</div>
       {word.hint && <div className="text-muted">{word.hint}</div>}
       {isNoun && <div className="text-muted">(noun — include article)</div>}
-      <AnswerInput value={input} onChange={setInput} disabled={!!feedback} selectSignal={selectSignal} onSpoken={onSpoken} />
+      <AnswerInput value={input} onChange={setInput} disabled={!!feedback} selectSignal={selectSignal} />
       {retry && !feedback && <RetryNotice info={retry} />}
       {feedback && <FeedbackBanner result={feedback} onOverride={onOverride} showOverride={feedback.outcome !== 'correct' && feedback.outcome !== 'accent'} />}
       <div className="row">
@@ -773,7 +781,6 @@ interface SentenceCardViewProps {
   retry: RetryInfo | null;
   selectSignal: number;
   onDontKnow: () => void;
-  onSpoken?: (text: string) => void;
   onSpeak: (text: string | undefined) => void;
   revealed: Record<string, boolean>;
   answerRevealed: boolean;
@@ -791,7 +798,6 @@ function SentenceCardView({
   retry,
   selectSignal,
   onDontKnow,
-  onSpoken,
   revealed,
   answerRevealed,
   isIntroduced,
@@ -822,7 +828,7 @@ function SentenceCardView({
         </div>
       )}
 
-      <AnswerInput value={input} onChange={setInput} disabled={!!feedback} placeholder="Type the Spanish sentence" selectSignal={selectSignal} onSpoken={onSpoken} />
+      <AnswerInput value={input} onChange={setInput} disabled={!!feedback} placeholder="Type the Spanish sentence" selectSignal={selectSignal} />
       {retry && !feedback && <RetryNotice info={retry} />}
 
       {feedback && (

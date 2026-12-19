@@ -3,6 +3,7 @@ import { ProgressRing } from '../components/ProgressRing';
 import { words } from '../lib/content';
 import { getAllWordStates, getSessionDates } from '../lib/db';
 import { isMastered } from '../lib/srs';
+import { useSyncStatus } from '../lib/sync/engine';
 import { computeStreak, countDueBy, endOfTodayMs } from '../lib/session';
 
 interface HomeStats {
@@ -21,6 +22,7 @@ interface HomeProps {
 
 export function Home({ onStartSession, onExtraReviews, onOpenWords, onOpenSettings }: HomeProps) {
   const [stats, setStats] = useState<HomeStats | null>(null);
+  const sync = useSyncStatus();
 
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +56,21 @@ export function Home({ onStartSession, onExtraReviews, onOpenWords, onOpenSettin
           ⚙️
         </button>
       </header>
+
+      {sync.state !== 'unconfigured' && (
+        <div
+          className="text-muted"
+          data-testid="sync-chip"
+          title={sync.state === 'error' ? sync.message : undefined}
+          style={{ fontSize: '0.85rem', alignSelf: 'flex-start', color: sync.state === 'error' ? 'var(--bad)' : undefined }}
+        >
+          {sync.state === 'ok' && 'Synced ✓'}
+          {sync.state === 'syncing' && 'Syncing…'}
+          {sync.state === 'offline' && 'Offline – will sync'}
+          {sync.state === 'error' && 'Sync failed'}
+          {sync.state === 'idle' && 'Sync: not synced yet'}
+        </div>
+      )}
 
       <div className="card row" style={{ justifyContent: 'space-around' }}>
         <ProgressRing value={stats?.introduced ?? 0} total={words.length} label="learned" />

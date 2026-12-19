@@ -13,11 +13,13 @@ interface Props {
   /** Row the upcoming sentence uses; marked only after the table is finished. */
   targetPerson?: Person;
   maxTries: number;
+  /** Called for each wrong row on every check. */
+  onMistake?: (row: DrillRow, given: string) => void;
   onFinished: (firstTryCorrect: number, total: number) => void;
   onContinue: () => void;
 }
 
-export function ConjugationCard({ lemma, en, tense, rows, targetPerson, maxTries, onFinished, onContinue }: Props) {
+export function ConjugationCard({ lemma, en, tense, rows, targetPerson, maxTries, onMistake, onFinished, onContinue }: Props) {
   const info = TENSE_INFO[tense];
   const n = rows.length;
   const [inputs, setInputs] = useState<string[]>(() => rows.map(() => ''));
@@ -47,6 +49,9 @@ export function ConjugationCard({ lemma, en, tense, rows, targetPerson, maxTries
     const checks = checkRows(rows, inputs);
     if (firstTryRef.current === null) firstTryRef.current = checks.filter((c) => c.ok).length;
     const allOk = checks.every((c) => c.ok);
+    checks.forEach((c, i) => {
+      if (!c.ok) onMistake?.(rows[i], inputs[i] ?? '');
+    });
     const step = evaluateAttempt(
       allOk ? { outcome: 'correct', grade: 'good' } : { outcome: 'wrong', grade: 'again' },
       misses,

@@ -56,7 +56,6 @@ PWA, UI in English. The learner types Spanish. Everything is stored locally (Ind
 - `accent` counts as correct immediately. "Don't know" reveals at once.
 - SRS grade: correct on try 1 → good; correct on try 2+ → hard (not re-queued); all tries missed or "Don't know" → again (re-queued); "I was right" → good.
 - The staged queue advance (`pendingSessionRef`) is computed only once the card is finished.
-- Spoken answers: the transcript is normalised first (`src/lib/spoken.ts`: lowercase, punctuation stripped, digits 0–99 spelled out in Spanish) and then graded like typed input.
 
 ### Session — `src/lib/session.ts` (pure, unit tested)
 Settings (defaults): `newPerSession 10`, `reviewsPerSession 20`, `sentencesPerSession 3`.
@@ -100,13 +99,14 @@ Settings (defaults): `newPerSession 10`, `reviewsPerSession 20`, `sentencesPerSe
   - Progress ring (introduced / total) and a mastered count
   - Due today, current streak (days with a completed session)
   - A big "Start session" button, and a secondary "Extra reviews" button (words-only session with reviews only)
+  - A small sync status chip when sync is configured ("Synced ✓" / "Syncing…" / "Sync failed" / "Offline – will sync")
 - **Session**: phases as above, with a progress bar at the top. Esc/back asks "Quit session?"; progress already answered is kept.
 - **Words**: a searchable list of all words (es / en / status: new, learning, mastered, due). Tapping a word opens its details (example, 🔊, SRS info).
 - **Settings**:
   - Per-session counts
   - Tries before revealing the answer (`maxTries`, 1–5, default 3)
   - Speech: auto-speak on/off, engine (Neural / Browser), neural voice (3 Spanish voices), "Download voice now" with progress, "Test voice", browser voice preference (es-ES / es-MX / auto) when the engine is Browser
-  - Microphone: "Show microphone button" (default on), "Auto-check after speaking" (default on)
+  - GitHub sync (see "Progress sync")
   - Export and import progress as JSON
   - Reset progress (with confirmation)
 
@@ -114,7 +114,7 @@ Settings (defaults): `newPerSession 10`, `reviewsPerSession 20`, `sentencesPerSe
 - Before each sentence whose verb `findSentenceVerb` finds (`src/lib/conjugate.ts`), a conjugation card is shown (`src/components/ConjugationCard.tsx`; pure logic and tests in `src/lib/conjugationDrill.ts`). Sentences with no verb go straight to the sentence card.
 - Header "<lemma> (<English>) · <Tense label>" with a one-line tense tip. Perfect and near-future show a hint ("haber + participle", "ir + a + infinitive") and ask for the full form ("he tenido", "voy a tener").
 - Rows are English-labelled: I, you – informal, he/she/you – formal, we, [you all – Spain (vosotros), only with the setting on], they/you all. The imperative has no yo row (you, you – formal, let's, [vosotros], you all).
-- Enter moves to the next row; Enter in the last row checks. Accent keys work for the focused row. No mic.
+- Enter moves to the next row; Enter in the last row checks. Accent keys work for the focused row.
 - Rows are graded with `gradeWord` (an accent-only difference counts as correct and shows the corrected form). Attempts use `evaluateAttempt` with `maxTries`:
   - A miss turns wrong rows red and correct rows green (locked), and shows "N rows to fix — try again (k left)".
   - From the 2nd miss, hint patterns (first letter + length) appear for wrong rows.
@@ -135,7 +135,23 @@ Settings (defaults): `newPerSession 10`, `reviewsPerSession 20`, `sentencesPerSe
   - Voices: `es_ES-davefx-medium` (default), `es_MX-ald-medium`, `es_MX-claude-high` (~63 MB each). The model downloads on first use / via "Download voice now" and is cached in OPFS by the package. The ONNX runtime and piper-phonemize WASM are copied into `public/vendor/` by `scripts/copy-vendor.mjs` and cached at runtime (CacheFirst); none of these large files are precached.
   - Generated audio is kept in an in-memory LRU (100 entries) so repeat 🔊 is instant.
 - Auto-speak (setting on): the Spanish is spoken on intro cards and after an answer is revealed or counted correct (words and sentences). Sentences also have a 🔊 button after the reveal.
-- Input (`src/lib/stt.ts`, `src/workers/whisper.worker.ts`): 🎤 button next to the input on quiz and sentence cards, or Ctrl+M. Press to start, press again to stop; auto-stops after ~1.5 s of silence (after speech) or 8 s. Audio is recorded with getUserMedia and resampled to 16 kHz mono. `onnx-community/whisper-base` via `@huggingface/transformers` in a Web Worker, language forced to Spanish; WebGPU (fp32 encoder + q4 decoder) when available, otherwise WASM (q8). The model (~80–150 MB) downloads lazily on first use and is cached by the library. The transcript goes into the input box; with "Auto-check after speaking" it is checked straight away. Permission denied / missing getUserMedia show a clear message.
+- There is no speech input; answers are typed only. Old persisted settings keys `showMic` / `autoCheckSpoken` are ignored and dropped on read/export.
+
+## Mistakes log
+- Dexie table `mistakes` (DB version 3, additive migration; existing data is kept): `{ id (auto), at, kind: word|sentence|conjugation, itemKey (word id / sentence id / lemma|tense|person), prompt, given, expected, outcome }`.
+- Every wrong attempt is recorded (each miss, "Don't know" with `given` empty, and each wrong conjugation row per check). Only the newest 300 entries are kept. Included in export / import / reset.
+
+## Progress sync
+Optional sync of progress to a private GitHub repo (e.g. `fd3v-lab/palabras-progress`, branch `main`), so it is shared between devices and readable by an AI tutor session. No backend: the browser calls the GitHub REST contents API directly (`src/lib/sync/github.ts`) with a fine-grained personal access token (Contents: Read and write, that single repo).
+- Config (repo `owner/repo`, branch, token, auto-sync, random `deviceId`, last sync time/error, handled tutor requests) lives only in `localStorage` (`src/lib/sync/config.ts`). The token is never part of exported progress, `progress.json`, the Dexie settings or logs (`sanitizeSettings` also drops token-like and legacy keys).
+- Settings → "GitHub sync": repository, branch (default `main`), token (password input with Show/Hide), "Test connection" (reports private/public and whether `permissions.push` is true), "Auto-sync" (default on once configured), "Sync now", a status line ("Last synced: <time>" or the last error) and numbered token-creation help.
+- API: `GET /contents/{path}?ref=branch` (content + sha; falls back to the blobs API for files > 1 MB), `PUT` with base64 UTF-8 body, message, sha, branch. 404 on GET = create the file; 401/403 = clear "bad token / missing permission" message; 409/422 = re-GET, re-merge, retry once; fetch failure = offline.
+- Files written (2 PUTs, message "Palabras sync YYYY-MM-DD HH:MM (device xxxx)"):
+  - `progress.json`: the export content (word, sentence and conjugation states, sessions, mistakes, settings without secrets) plus `exportedAt`, `deviceId` and `handledRequests`.
+  - `summary.md` (English, for an AI tutor): header (date, words introduced / mastered / total, streak, sessions in the last 7 days, learn-order position); Known words by status (Weak first: lapses ≥ 2, last grade `again`, or interval < 3 after ≥ 3 reps; then Learning, Mastered; `es — en`, `(pos)` for verbs/nouns); Verbs & tenses (per tense: tables practised / perfect / sentences seen, verbs with weak tables `lastScore < 1`, highest sentence stage unlocked with tense names); Recent mistakes (last 40: `date · type · prompt → typed "…" · correct "…"`); Up next (next 20 words in learn order); Tutor review requests handled.
+- Pull and merge (`src/lib/sync/merge.ts`, pure and tested): on app start (when configured and online) and before every push, `progress.json` is fetched and merged: per word / sentence / conjugation state the record with the later `lastSeen` wins (tie: more reps / seen); sessions and mistakes are unioned and deduplicated by a stable key (mistakes capped at 300); settings stay local.
+- Tutor requests: `review-requests.json` (`{ "requests": [ { "lemma", "reason", "at" } ] }`, written by the tutor) is also read. For each request whose lemma matches an introduced word and is not yet handled, `due = now`. Handled keys (`lemma|at`) are stored locally and in `progress.json` so a request applies once across devices; requests for words not yet introduced stay pending. Handled ones are listed in `summary.md`.
+- When: a debounced push (3 s) after a session summary is reached and after Extra reviews; a pull at app start (followed by a push only if requests were applied); the push is queued while offline and retried on the `online` event; the UI is never blocked.
 
 ## PWA
 - Manifest: name "Palabras", short name "Palabras", theme colour, and a simple SVG icon (plus PNG 192/512 rendered from it, or SVG-only if that's simpler).

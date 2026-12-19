@@ -3,6 +3,7 @@ import { getSettings, saveSettings, exportProgress, importProgress, resetProgres
 import { PIPER_VOICES, downloadVoice, speak } from '../lib/speech';
 import type { DrillMode } from '../lib/conjugationDrill';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { GithubSyncSection } from '../components/GithubSyncSection';
 
 interface SettingsProps {
   onBack: () => void;
@@ -205,24 +206,7 @@ export function Settings({ onBack }: SettingsProps) {
         </button>
       </section>
 
-      <section className="card stack">
-        <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Microphone</h2>
-        <label className="row" style={{ justifyContent: 'space-between' }}>
-          Show microphone button
-          <input type="checkbox" checked={settings.showMic} onChange={(e) => update({ showMic: e.target.checked })} />
-        </label>
-        <label className="row" style={{ justifyContent: 'space-between' }}>
-          Auto-check after speaking
-          <input
-            type="checkbox"
-            checked={settings.autoCheckSpoken}
-            onChange={(e) => update({ autoCheckSpoken: e.target.checked })}
-          />
-        </label>
-        <div className="text-muted" style={{ fontSize: '0.85rem' }}>
-          Speech recognition runs on-device (Whisper). The model (~80 MB) downloads the first time you use the microphone.
-        </div>
-      </section>
+      <GithubSyncSection />
 
       <section className="card stack">
         <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Data</h2>

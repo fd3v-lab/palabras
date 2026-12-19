@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'react';
 import { AccentKeyRow } from './AccentKeyRow';
-import { MicButton } from './MicButton';
 
 interface AnswerInputProps {
   value: string;
@@ -9,11 +8,9 @@ interface AnswerInputProps {
   placeholder?: string;
   /** Increment to focus the input and select its text. */
   selectSignal?: number;
-  /** When set, a microphone button is shown and transcripts are passed here. */
-  onSpoken?: (text: string) => void;
 }
 
-export function AnswerInput({ value, onChange, disabled, placeholder, selectSignal, onSpoken }: AnswerInputProps) {
+export function AnswerInput({ value, onChange, disabled, placeholder, selectSignal }: AnswerInputProps) {
   const ref = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -78,7 +75,6 @@ export function AnswerInput({ value, onChange, disabled, placeholder, selectSign
           }
         }}
       />
-      {onSpoken && <MicButton disabled={disabled} onTranscript={onSpoken} />}
       </div>
       <AccentKeyRow onInsert={insertAtCursor} />
     </div>

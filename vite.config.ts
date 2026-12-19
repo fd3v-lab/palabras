@@ -10,7 +10,7 @@ export default defineConfig({
   base,
   worker: { format: 'es' },
   optimizeDeps: {
-    exclude: ['@mintplex-labs/piper-tts-web', 'onnxruntime-web', '@huggingface/transformers'],
+    exclude: ['@mintplex-labs/piper-tts-web', 'onnxruntime-web'],
   },
   plugins: [
     react(),
@@ -55,15 +55,6 @@ export default defineConfig({
               cacheName: 'ml-vendor',
               expiration: { maxEntries: 20 },
               rangeRequests: true,
-            },
-          },
-          {
-            urlPattern: ({ url }) => url.hostname === 'cdn.jsdelivr.net',
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'ml-cdn',
-              expiration: { maxEntries: 20 },
-              cacheableResponse: { statuses: [0, 200] },
             },
           },
         ],
