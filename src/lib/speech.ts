@@ -34,12 +34,20 @@ function pickVoice(voices: SpeechSynthesisVoice[], pref: VoicePref): SpeechSynth
   return exact ?? esVoices[0];
 }
 
+/** Speed applied to playback; refreshed from settings on every speak(). */
+let currentRate = 0.85;
+
+function clampRate(rate: number | undefined): number {
+  return typeof rate === 'number' && Number.isFinite(rate) ? Math.min(1.2, Math.max(0.6, rate)) : 0.85;
+}
+
 export function speakBrowser(text: string, voicePref: VoicePref = 'auto'): void {
   const synth = getSynth();
   if (!synth) return;
   try {
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = voicePref === 'auto' ? 'es-ES' : voicePref;
+    utterance.rate = currentRate;
     const voice = pickVoice(synth.getVoices(), voicePref);
     if (voice) utterance.voice = voice;
     synth.cancel();
@@ -275,12 +283,16 @@ const manager = createPlaybackManager({
   now: () => Date.now(),
   async resolveSettings() {
     const s = await getSettings();
+    currentRate = clampRate(s.speechRate);
     return { engine: s.speechEngine, voiceId: s.piperVoice, voicePref: s.voicePref };
   },
   neuralAvailable: () => typeof Worker !== 'undefined',
   synth: synthNeural,
   async play(url, onEnded) {
     const audio = new Audio(url);
+    // preservesPitch (default true) time-stretches instead of lowering the voice.
+    audio.preservesPitch = true;
+    audio.playbackRate = currentRate;
     audio.addEventListener('ended', onEnded);
     await audio.play();
     return { stop: () => audio.pause() };

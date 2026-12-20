@@ -173,6 +173,17 @@ export function Settings({ onBack }: SettingsProps) {
             <option value="browser">Browser</option>
           </select>
         </label>
+        <label className="row" style={{ justifyContent: 'space-between' }}>
+          Speech speed ({(settings.speechRate ?? 0.85).toFixed(2)}×)
+          <input
+            type="range"
+            min={0.6}
+            max={1.2}
+            step={0.05}
+            value={settings.speechRate ?? 0.85}
+            onChange={(e) => update({ speechRate: Number(e.target.value) })}
+          />
+        </label>
         {settings.speechEngine === 'neural' ? (
           <>
             <label className="row" style={{ justifyContent: 'space-between' }}>

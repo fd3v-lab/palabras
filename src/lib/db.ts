@@ -19,6 +19,8 @@ export interface Settings {
   maxTries: number;
   speechEngine: SpeechEngine;
   piperVoice: string;
+  /** Playback speed for spoken Spanish (1 = normal). */
+  speechRate: number;
   conjugationDrill: DrillMode;
   includeVosotros: boolean;
 }
@@ -52,6 +54,7 @@ export const DEFAULT_APP_SETTINGS: Settings = {
   maxTries: 3,
   speechEngine: 'neural',
   piperVoice: 'es_ES-davefx-medium',
+  speechRate: 0.85,
   conjugationDrill: 'always',
   includeVosotros: false,
 };
